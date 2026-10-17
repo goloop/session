@@ -23,7 +23,7 @@ func (m *Manager) sign(payload []byte) string {
 // unsign verifies the cookie value against every key (constant time) and
 // returns the decoded payload.
 func (m *Manager) unsign(value string) ([]byte, error) {
-	parts := strings.Split(value, ".")
+	parts := strings.SplitN(value, ".", 4)
 	if len(parts) != 3 || parts[0] != version {
 		return nil, ErrInvalid
 	}
@@ -31,7 +31,7 @@ func (m *Manager) unsign(value string) ([]byte, error) {
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	signingInput := parts[0] + "." + parts[1]
+	signingInput := value[:len(parts[0])+1+len(parts[1])]
 	if !anyKeyVerifies(m.keys, signingInput, sig) {
 		return nil, ErrInvalid
 	}

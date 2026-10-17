@@ -116,3 +116,7 @@ m := session.New(newKey, session.WithKey(oldKey))
 
 The MVP does not include a server-side store, encrypted payloads or CSRF
 (planned), and does not do user management, password hashing or OAuth.
+
+## Release v1.0.0
+
+Verify cookie signatures without copying their signed prefix. The v1 release keeps the existing import path and public API. Future incompatible changes require a new major version.
