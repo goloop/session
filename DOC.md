@@ -56,7 +56,13 @@ m := session.New(secret, opts...)
 
 `HttpOnly` is always set. `WithTTL` slides forward on every `Save`, so an active
 session can live indefinitely; `WithAbsoluteTTL` rejects a session older than
-its creation time plus `d` regardless of activity.
+its creation time plus `d` regardless of activity, and the cookie `Save` sets
+expires no later than that.
+
+A request may carry several cookies of the session's name - one left from an
+earlier path or domain, or one set from a sibling subdomain. `Load` takes the
+first that verifies and has not expired, so such a cookie does not end the
+session; it looks at no more than eight.
 
 ## Load, Save, Destroy
 

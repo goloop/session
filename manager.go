@@ -51,17 +51,50 @@ func New(secret []byte, opts ...Option) *Manager {
 	return m
 }
 
+// maxCandidates bounds how many cookies of the session's name one request
+// is checked for, so that a request stuffed with them costs a fixed amount.
+const maxCandidates = 8
+
 // Load reads and verifies the session cookie from the request.
+//
+// A request can carry more than one cookie of the session's name: one set
+// for another path or domain before the configuration changed, or one planted
+// from a sibling subdomain. The first that verifies and has not expired is the
+// session, so a stale or foreign cookie ahead of the real one does not end it.
+// When none does, the error is ErrExpired if a genuine one has expired and
+// ErrInvalid otherwise.
 func (m *Manager) Load(r *http.Request) (*Session, error) {
-	c, err := r.Cookie(m.cookie.name)
-	if err != nil || c.Value == "" {
+	var firstErr error
+	seen := 0
+	for _, c := range r.CookiesNamed(m.cookie.name) {
+		if c.Value == "" {
+			continue
+		}
+		if seen++; seen > maxCandidates {
+			break
+		}
+
+		s, err := m.loadValue(c.Value)
+		if err == nil {
+			return s, nil
+		}
+		if firstErr == nil || err == ErrExpired {
+			firstErr = err
+		}
+	}
+	if firstErr == nil {
 		return nil, ErrNoSession
 	}
+	return nil, firstErr
+}
+
+// loadValue verifies one cookie value and decodes the session in it.
+func (m *Manager) loadValue(value string) (*Session, error) {
 	// Reject an oversized cookie before doing any work on it.
-	if len(c.Value)+len(m.cookie.name) > maxCookieSize {
+	if len(value)+len(m.cookie.name) > maxCookieSize {
 		return nil, ErrInvalid
 	}
-	payload, err := m.unsign(c.Value)
+	payload, err := m.unsign(value)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +151,14 @@ func (m *Manager) Save(w http.ResponseWriter, s *Session) error {
 	}
 	s.ExpiresAt = now.Add(m.ttl)
 
+	// The cookie does not outlive the session: past the absolute limit it
+	// would only be sent back to be refused.
+	if m.absoluteTTL > 0 {
+		if limit := s.CreatedAt.Add(m.absoluteTTL); limit.Before(s.ExpiresAt) {
+			s.ExpiresAt = limit
+		}
+	}
+
 	payload, err := json.Marshal(s)
 	if err != nil {
 		return err
@@ -139,12 +180,24 @@ func (m *Manager) Save(w http.ResponseWriter, s *Session) error {
 		Path:     m.cookie.path,
 		Domain:   m.cookie.domain,
 		Expires:  s.ExpiresAt,
-		MaxAge:   int(m.ttl.Seconds()),
+		MaxAge:   maxAge(s.ExpiresAt.Sub(now)),
 		Secure:   m.cookie.secure,
 		HttpOnly: true,
 		SameSite: m.cookie.sameSite,
 	})
 	return nil
+}
+
+// maxAge is the Max-Age of a cookie that has d left to live: whole seconds,
+// and a cookie with none left is one to delete.
+func maxAge(d time.Duration) int {
+	if d <= 0 {
+		return -1
+	}
+	if d < time.Second {
+		return 1
+	}
+	return int(d / time.Second)
 }
 
 // Destroy clears the session cookie in the response. Because the session is a
